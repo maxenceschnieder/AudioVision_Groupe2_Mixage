@@ -248,17 +248,29 @@ def write_wav(path: str | os.PathLike, data: np.ndarray, sample_rate: int, bit_d
     sf.write(str(path), clipped, int(sample_rate), subtype=subtype)
 
 
-def write_mp3(path: str | os.PathLike, data: np.ndarray, sample_rate: int, bitrate_kbps: int = 192) -> None:
-    """Encode en MP3 via FFmpeg (passage par un WAV temporaire flottant, sans perte)."""
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+def write_mp3(path: str | os.PathLike, data: np.ndarray, sample_rate: int, bitrate_kbps: int = 192,
+              cancel: "threading.Event | None" = None) -> None:
+    """Encode en MP3 via FFmpeg (passage par un WAV temporaire flottant, sans perte).
+
+    Si l'encodage échoue ou est annulé (``cancel``), aucun MP3 partiel n'est laissé.
+    """
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=".wav", prefix="avmix_enc_")
     os.close(fd)
+    ok = False
     try:
         sf.write(tmp, data, int(sample_rate), subtype="FLOAT")
         run_ffmpeg(["-y", "-i", tmp, "-codec:a", "libmp3lame", "-b:a", f"{int(bitrate_kbps)}k",
-                    "-id3v2_version", "3", str(path)])
+                    "-id3v2_version", "3", str(out)], cancel=cancel)
+        ok = True
     finally:
         try:
             os.remove(tmp)
         except OSError:
             pass
+        if not ok:
+            try:
+                out.unlink()
+            except OSError:
+                pass

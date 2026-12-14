@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from .core import editing
 from .core.audio_io import AudioLibrary, write_mp3, write_wav
-from .core.engine import RenderStats, render_project
+from .core.engine import RenderCancelled, RenderStats, render_project
 from .core.errors import MixageError, ProjectError
 from .core.models import Clip, Project, Track, TrackKind
 from .integration.contracts import MIX_SCHEMA
@@ -208,15 +208,22 @@ def mix_project(project: Project | str | os.PathLike, output: str | os.PathLike,
     others: list[str] = []
     try:
         if fmt == "mp3":
-            write_mp3(out, audio, proj.sample_rate, mp3_bitrate)
+            write_mp3(out, audio, proj.sample_rate, mp3_bitrate, cancel=cancel)
         else:
             write_wav(out, audio, proj.sample_rate, bit_depth)
             if fmt == "both":
                 mp3 = _safe_output(proj, out.with_suffix(".mp3"), overwrite)
                 if progress:
                     progress(0.93, f"Encodage MP3 {mp3.name}")
-                write_mp3(mp3, audio, proj.sample_rate, mp3_bitrate)
+                write_mp3(mp3, audio, proj.sample_rate, mp3_bitrate, cancel=cancel)
                 others.append(str(mp3))
+    except RenderCancelled:
+        # export « both » annulé pendant le MP3 : on ne garde pas un WAV isolé
+        try:
+            out.unlink()
+        except OSError:
+            pass
+        raise
     except MixageError:
         raise
     except OSError as exc:

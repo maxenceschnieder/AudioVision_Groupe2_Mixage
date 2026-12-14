@@ -1,6 +1,8 @@
-Dossier optionnel : copiez ici ffmpeg.exe (third_party/ffmpeg/bin/ffmpeg.exe)
+Dossier optionnel : copiez ici ffmpeg.exe et ffprobe.exe (third_party/ffmpeg/bin/)
 pour livrer FFmpeg avec l'application. Ordre de recherche du module :
- 1. variable d'environnement AUDIOVISION_FFMPEG
+ 1. variable d'environnement AUDIOVISION_FFMPEG (et AUDIOVISION_FFPROBE)
  2. third_party/ffmpeg/bin/ffmpeg.exe (ce dossier)
- 3. ffmpeg du PATH (ex. winget install Gyan.FFmpeg)
- 4. copie fournie par le paquet pip imageio-ffmpeg
+ 3. application empaquetée (PyInstaller) : mêmes sous-dossiers dans sys._MEIPASS
+    et à côté de l'exécutable, ou ffmpeg.exe posé directement à côté de l'exécutable
+ 4. ffmpeg du PATH (ex. winget install Gyan.FFmpeg)
+ 5. copie fournie par le paquet pip imageio-ffmpeg (sans ffprobe)

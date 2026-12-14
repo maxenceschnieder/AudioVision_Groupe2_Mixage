@@ -4,10 +4,11 @@ Règle commune n°8 du cahier des charges : *FFmpeg doit être appelé de maniè
 contrôlée et les erreurs de traitement doivent être remontées à l'interface.*
 
 - recherche de l'exécutable dans un ordre déterministe (variable
-  d'environnement, dossier ``third_party`` livré avec l'application, PATH,
-  paquet ``imageio-ffmpeg`` s'il est installé) ;
-- appel via :func:`subprocess.run` avec une liste d'arguments (jamais de shell),
-  ``-nostdin``, ``-hide_banner`` et un délai maximal ;
+  d'environnement, dossier ``third_party`` livré avec l'application, y compris
+  une fois empaquetée avec PyInstaller, PATH, paquet ``imageio-ffmpeg``) ;
+- recherche de ``ffprobe`` à côté de FFmpeg (utile au module vidéo) ;
+- appel avec une liste d'arguments (jamais de shell), ``-nostdin``,
+  ``-hide_banner``, un délai maximal et une annulation possible ;
 - sous Windows, pas de fenêtre console qui s'ouvre (``CREATE_NO_WINDOW``) ;
 - toute erreur est convertie en :class:`FFmpegError` avec la fin de stderr.
 """
@@ -19,6 +20,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,24 +29,47 @@ from .errors import FFmpegError
 
 log = logging.getLogger(__name__)
 
-#: Variable d'environnement permettant d'imposer un exécutable FFmpeg précis.
+#: Variables d'environnement permettant d'imposer un exécutable précis.
 ENV_VAR = "AUDIOVISION_FFMPEG"
+ENV_VAR_PROBE = "AUDIOVISION_FFPROBE"
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
+#: Sous-dossiers explorés dans chaque dossier de base de l'application.
+_SUBDIRS = (Path("third_party") / "ffmpeg" / "bin", Path("third_party") / "ffmpeg", Path("ffmpeg") / "bin", Path("ffmpeg"))
 
-def _candidates() -> list[Path]:
-    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+
+def _exe_name(tool: str) -> str:
+    return f"{tool}.exe" if os.name == "nt" else tool
+
+
+def _app_dirs() -> list[Path]:
+    """Dossiers où l'application peut être installée, du plus spécifique au plus général.
+
+    - dossier du dépôt (développement, ``pip install -e``) ;
+    - application empaquetée avec PyInstaller : dossier interne ``sys._MEIPASS``
+      et dossier de l'exécutable (là où l'installateur du groupe 3 copie FFmpeg).
+    """
+    dirs = [_PACKAGE_ROOT]
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            dirs.append(Path(meipass))
+        dirs.append(Path(sys.executable).resolve().parent)
+    return list(dict.fromkeys(dirs))
+
+
+def _candidates(tool: str = "ffmpeg") -> list[Path]:
+    exe = _exe_name(tool)
     out: list[Path] = []
-    env = os.environ.get(ENV_VAR)
+    env = os.environ.get(ENV_VAR if tool == "ffmpeg" else ENV_VAR_PROBE)
     if env:
         out.append(Path(env))
-    # FFmpeg livré à côté de l'application (installateur Windows du groupe 3)
-    out.append(_PACKAGE_ROOT / "third_party" / "ffmpeg" / "bin" / exe)
-    out.append(_PACKAGE_ROOT / "third_party" / "ffmpeg" / exe)
-    if getattr(sys, "frozen", False):  # application empaquetée (PyInstaller)
-        out.append(Path(sys.executable).parent / exe)
-    found = shutil.which("ffmpeg")
+    for base in _app_dirs():
+        out.extend(base / sub / exe for sub in _SUBDIRS)
+        if base != _PACKAGE_ROOT:  # exécutable posé directement à côté de l'application
+            out.append(base / exe)
+    found = shutil.which(tool)
     if found:
         out.append(Path(found))
     return out
@@ -51,8 +77,12 @@ def _candidates() -> list[Path]:
 
 @lru_cache(maxsize=1)
 def find_ffmpeg() -> str | None:
-    """Retourne le chemin de FFmpeg, ou ``None`` s'il est introuvable."""
-    for cand in _candidates():
+    """Retourne le chemin de FFmpeg, ou ``None`` s'il est introuvable.
+
+    Ordre de recherche : ``AUDIOVISION_FFMPEG``, dossiers de l'application
+    (voir :func:`_app_dirs`), ``PATH``, puis paquet ``imageio-ffmpeg``.
+    """
+    for cand in _candidates("ffmpeg"):
         if cand.is_file():
             return str(cand)
     try:  # repli optionnel : pip install imageio-ffmpeg
@@ -61,6 +91,34 @@ def find_ffmpeg() -> str | None:
         return imageio_ffmpeg.get_ffmpeg_exe()
     except Exception:
         return None
+
+
+@lru_cache(maxsize=1)
+def find_ffprobe() -> str | None:
+    """Retourne le chemin de ffprobe, ou ``None``.
+
+    Cherché d'abord à côté de FFmpeg (les distributions Windows les livrent
+    ensemble), puis aux mêmes endroits que FFmpeg. La copie d'``imageio-ffmpeg``
+    n'en contient pas.
+    """
+    env = os.environ.get(ENV_VAR_PROBE)
+    if env and Path(env).is_file():
+        return env
+    ff = find_ffmpeg()
+    if ff:
+        sibling = Path(ff).with_name(_exe_name("ffprobe"))
+        if sibling.is_file():
+            return str(sibling)
+    for cand in _candidates("ffprobe"):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def clear_cache() -> None:
+    """Oublie les exécutables trouvés (après avoir changé une variable d'environnement)."""
+    find_ffmpeg.cache_clear()
+    find_ffprobe.cache_clear()
 
 
 def require_ffmpeg() -> str:
@@ -73,8 +131,25 @@ def require_ffmpeg() -> str:
     return path
 
 
-def run_ffmpeg(args: list[str], timeout: float = 600.0, input_bytes: bytes | None = None) -> bytes:
+def _stop(proc: subprocess.Popen) -> None:
+    """Arrête FFmpeg : demande polie, puis arrêt forcé après 2 s."""
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=2.0)
+
+
+def run_ffmpeg(args: list[str], timeout: float = 600.0, input_bytes: bytes | None = None,
+               cancel: threading.Event | None = None) -> bytes:
     """Exécute FFmpeg avec ``args`` et retourne stdout.
+
+    :param timeout: délai maximal (s) ; au-delà, FFmpeg est arrêté.
+    :param cancel:  ``threading.Event`` ; s'il est levé, FFmpeg est arrêté en
+        moins de 2 s et :class:`~module_mixage.core.engine.RenderCancelled` est levée.
 
     Lève :class:`FFmpegError` en cas de code de retour non nul ou de délai dépassé.
     """
@@ -87,21 +162,41 @@ def run_ffmpeg(args: list[str], timeout: float = 600.0, input_bytes: bytes | Non
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            input=input_bytes,
+            stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=timeout,
-            check=False,
             **kwargs,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise FFmpegError("FFmpeg n'a pas répondu dans le délai imparti.", str(exc)) from exc
     except OSError as exc:
         raise FFmpegError("Impossible de lancer FFmpeg.", str(exc)) from exc
+
+    # communicate() tourne dans un fil séparé : les tuyaux sont vidés en continu
+    # (pas de blocage sur une sortie volumineuse) pendant qu'on surveille
+    # l'annulation et le délai.
+    result: dict[str, bytes] = {}
+    reader = threading.Thread(
+        target=lambda: result.update(zip(("out", "err"), proc.communicate(input_bytes))), daemon=True
+    )
+    reader.start()
+    deadline = time.monotonic() + timeout
+    while reader.is_alive():
+        reader.join(0.05)
+        if cancel is not None and cancel.is_set():
+            _stop(proc)
+            reader.join(2.0)
+            from .engine import RenderCancelled  # import local : engine dépend de ce module
+
+            log.info("FFmpeg arrêté à la demande de l'utilisateur.")
+            raise RenderCancelled("Opération annulée.")
+        if time.monotonic() > deadline:
+            _stop(proc)
+            reader.join(2.0)
+            raise FFmpegError("FFmpeg n'a pas répondu dans le délai imparti.", f"délai de {timeout:.0f} s dépassé")
+
     if proc.returncode != 0:
-        tail = proc.stderr.decode("utf-8", "replace").strip()[-1500:]
+        tail = result.get("err", b"").decode("utf-8", "replace").strip()[-1500:]
         log.error("FFmpeg a échoué (%s) : %s", proc.returncode, tail)
         raise FFmpegError(f"FFmpeg a échoué : {tail.splitlines()[-1] if tail else 'erreur inconnue'}", tail)
-    return proc.stdout
+    return result.get("out", b"")

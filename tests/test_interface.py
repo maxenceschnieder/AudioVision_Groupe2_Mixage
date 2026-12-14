@@ -140,3 +140,24 @@ def test_ajout_suppression_piste(app, editor):
     assert len(editor.project.tracks) == n + 1 and len(editor.headers.headers) == n + 1
     editor.remove_track(editor.project.tracks[-1].id)
     assert len(editor.project.tracks) == n
+
+
+def test_apply_theme_rend_l_application_hote_coherente(app):
+    """Groupe 3 : un seul appel applique le thème sombre à toute l'application."""
+    from PySide6.QtGui import QPalette
+
+    from module_mixage.gui.theme import STYLESHEET
+    from module_mixage.integration.group3_adapter import apply_theme, module_info
+
+    ancienne_feuille, ancienne_palette = app.styleSheet(), app.palette()
+    try:
+        assert apply_theme(app, "QTabBar::tab { padding: 6px; }") is app
+        assert app.styleSheet().startswith(STYLESHEET)
+        assert app.styleSheet().endswith("QTabBar::tab { padding: 6px; }")
+        assert app.palette().color(QPalette.ColorRole.Window).name() == "#171b22"
+        apply_theme(app)  # deuxième appel : même résultat, sans accumulation
+        assert app.styleSheet() == STYLESHEET
+        assert "theme" in module_info()["entry_points"]
+    finally:
+        app.setStyleSheet(ancienne_feuille)
+        app.setPalette(ancienne_palette)

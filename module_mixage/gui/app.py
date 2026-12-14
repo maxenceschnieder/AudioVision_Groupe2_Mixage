@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 from .. import __version__
 from ..logging_setup import log_dir, setup_logging
 from .editor import MixerEditor
-from .theme import STYLESHEET
+from .theme import apply_theme
 
 
 def _application_icon() -> QIcon:
@@ -101,8 +101,7 @@ def run_gui(project_path: str | None = None) -> int:
     setup_logging()
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("AudioVision Studio — Mixage")
-    app.setStyle("Fusion")
-    app.setStyleSheet(STYLESHEET)
+    apply_theme(app)
     app.setWindowIcon(_application_icon())
     w = MainWindow(project_path)
     w.show()

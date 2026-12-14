@@ -47,7 +47,8 @@ Sous Windows : `tester_windows.bat`.
 ## Intégration (groupe 3)
 
 ```python
-from module_mixage.integration.group3_adapter import create_editor_widget
+from module_mixage.integration.group3_adapter import apply_theme, create_editor_widget
+apply_theme(app)                       # une fois, juste après QApplication(...)
 editeur = create_editor_widget(parent=fenetre, workspace=dossier_projet)
 editeur.mixExported.connect(module_video.charger_audio)   # chemin du WAV final
 ```

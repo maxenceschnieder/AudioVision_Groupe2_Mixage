@@ -19,6 +19,13 @@ Le groupe 3 dispose de trois façons d'utiliser le module :
 
 3. **Appel Python direct** : :func:`module_mixage.api.mix_project`.
 
+**Thème.** La timeline de l'éditeur est toujours sombre. Pour un rendu cohérent,
+appliquer le thème du module à toute l'application, une seule fois au démarrage ::
+
+    from module_mixage.integration.group3_adapter import apply_theme
+    app = QApplication(sys.argv)
+    apply_theme(app)
+
 :func:`module_info` décrit le module (nom, version, formats, points d'entrée)
 pour la navigation de l'application intégrée.
 """
@@ -46,6 +53,7 @@ def module_info() -> dict[str, Any]:
             "widget": "module_mixage.integration.group3_adapter:create_editor_widget",
             "job": "module_mixage.integration.group3_adapter:MixJob",
             "function": "module_mixage.api:mix_project",
+            "theme": "module_mixage.integration.group3_adapter:apply_theme",
             "cli": "python -m module_mixage mix <projet.avproj> -o <sortie.wav>",
         },
     }
@@ -109,6 +117,16 @@ def _make_job_class():
                 self.failed.emit(f"Erreur inattendue pendant le mixage : {exc}")
 
     return MixJob
+
+
+def apply_theme(app=None, extra_stylesheet: str = ""):
+    """Applique le thème sombre du module à toute l'application hôte.
+
+    Voir :func:`module_mixage.gui.theme.apply_theme`.
+    """
+    from ..gui.theme import apply_theme as _apply
+
+    return _apply(app, extra_stylesheet)
 
 
 def __getattr__(name):

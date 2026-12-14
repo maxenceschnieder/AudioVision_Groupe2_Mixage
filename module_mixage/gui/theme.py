@@ -1,6 +1,12 @@
-"""Couleurs et feuille de style de l'éditeur (thème sombre, lisible)."""
+"""Couleurs et feuille de style de l'éditeur (thème sombre, lisible).
 
-from PySide6.QtGui import QColor
+La timeline dessine ses couleurs directement (``QPainter``) : elle est toujours
+sombre. Pour que l'éditeur reste cohérent une fois inséré dans l'application du
+groupe 3, toute l'application doit utiliser ce thème : appeler
+:func:`apply_theme` une seule fois, juste après la création de ``QApplication``.
+"""
+
+from PySide6.QtGui import QColor, QPalette
 
 from ..core.models import TrackKind
 
@@ -140,3 +146,54 @@ QLabel#statusMessage { color: #A2ADBC; padding: 3px 6px; }
 QFrame#trackHeader { background: #202630; border-bottom: 1px solid #303A47; }
 QFrame#trackHeader[selected="true"] { background: #293542; }
 """
+
+
+def dark_palette() -> QPalette:
+    """Palette sombre assortie à :data:`STYLESHEET`.
+
+    Elle s'applique aux éléments que la feuille de style ne couvre pas
+    (boîtes de dialogue Qt, menus contextuels, info-bulles du système).
+    """
+    pal = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: "#171B22",
+        QPalette.ColorRole.WindowText: "#E4EAF2",
+        QPalette.ColorRole.Base: "#202630",
+        QPalette.ColorRole.AlternateBase: "#1C222B",
+        QPalette.ColorRole.ToolTipBase: "#26313D",
+        QPalette.ColorRole.ToolTipText: "#F2F6FB",
+        QPalette.ColorRole.Text: "#E4EAF2",
+        QPalette.ColorRole.Button: "#252D38",
+        QPalette.ColorRole.ButtonText: "#E4EAF2",
+        QPalette.ColorRole.BrightText: "#FF7185",
+        QPalette.ColorRole.Highlight: "#277E9B",
+        QPalette.ColorRole.HighlightedText: "#FFFFFF",
+        QPalette.ColorRole.Link: "#55B5D2",
+        QPalette.ColorRole.PlaceholderText: "#6D7888",
+    }
+    for role, color in roles.items():
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        pal.setColor(QPalette.ColorGroup.Disabled, role, QColor("#6D7888"))
+    return pal
+
+
+def apply_theme(app=None, extra_stylesheet: str = ""):
+    """Applique le thème sombre du module à toute l'application.
+
+    :param app: instance de ``QApplication`` (par défaut ``QApplication.instance()``).
+    :param extra_stylesheet: règles ajoutées après celles du module, pour les
+        widgets propres à l'application hôte (onglets du groupe 3, par exemple).
+    :returns: l'application, pour pouvoir chaîner les appels.
+
+    La fonction peut être appelée plusieurs fois : le résultat est le même.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    app = app or QApplication.instance()
+    if app is None:
+        raise RuntimeError("apply_theme() doit être appelée après la création de QApplication.")
+    app.setStyle("Fusion")
+    app.setPalette(dark_palette())
+    app.setStyleSheet(STYLESHEET + ("\n" + extra_stylesheet if extra_stylesheet else ""))
+    return app

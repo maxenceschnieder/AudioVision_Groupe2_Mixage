@@ -81,6 +81,7 @@ class MixerEditor(QWidget):
         self.player.positionChanged.connect(self._on_play_pos)
         self.player.stateChanged.connect(self._on_play_state)
         self.player.error.connect(lambda m: self.message(m, error=True))
+        self.player.notice.connect(self.message)
         self._rerender = QTimer(self)
         self._rerender.setSingleShot(True)
         self._rerender.setInterval(350)

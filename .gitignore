@@ -1,0 +1,22 @@
+# Environnements Python
+.venv/
+venv/
+env/
+
+# Fichiers générés par Python et pytest
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Éditeurs et système
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# FFmpeg copié localement (trop lourd pour le dépôt, voir third_party/LISEZMOI.txt)
+third_party/ffmpeg/
